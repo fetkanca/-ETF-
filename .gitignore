@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.pyc
+
+# 抓数过程产生的临时文件
+data/data.json.tmp
+fetch.log
+
+# 临时调试文件（preview.png 要保留，别写成 *.png）
+_*.png
+_*.html
+
+# 系统文件
+.DS_Store
+Thumbs.db
