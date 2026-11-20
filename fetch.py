@@ -654,6 +654,20 @@ def main():
     else:
         have = set(dates)
         missing = [d for d in calendar if d not in have]
+        # 自愈：窗口内已经有、但某只 ETF 份额是空的日子（例如上次某个交易所还没披露）也要重抓
+        stale = []
+        for idx, day in enumerate(dates):
+            if not (beg <= day <= end):
+                continue
+            for etf in etfs:
+                values = (series.get(etf["code"]) or {}).get("shares") or []
+                if idx >= len(values) or values[idx] is None:
+                    stale.append(day)
+                    break
+        if stale:
+            log(f"  · 发现 {len(stale)} 个日子数据不完整，一并重抓：{', '.join(stale[:5])}"
+                + (" …" if len(stale) > 5 else ""))
+            missing = sorted(set(missing) | set(stale))
     log(f"  需要补 {len(missing)} 个交易日")
     if not missing:
         log("  · 历史已是最新，没有要补的日子（想整段重抓请加 --reset）")
@@ -676,8 +690,13 @@ def main():
         log(f"  · 深交所 命中 {len(szse)} 天")
 
     # 组装每天的记录（份额缺失的日子直接跳过，不写脏数据）
-    built, no_share = 0, 0
+    built, no_share, pending = 0, 0, 0
     for day in missing:
+        # 两个交易所是各自披露的，只要有一个还没出，这一天就整体等一等，
+        # 否则当天合计净流入只统计到部分市场，会明显偏低。
+        if (wanted_sh and not sse.get(day)) or (wanted_sz and not szse.get(day)):
+            pending += 1
+            continue
         share_map = {**sse.get(day, {}), **szse.get(day, {})}
         if not share_map:
             no_share += 1
@@ -697,7 +716,9 @@ def main():
             continue
         upsert_day(dates, series, day, etfs, row, limit)
         built += 1
-    log(f"  · 写入 {built} 天" + (f"，跳过 {no_share} 天（无份额披露）" if no_share else ""))
+    log(f"  · 写入 {built} 天"
+        + (f"，跳过 {no_share} 天（无份额披露）" if no_share else "")
+        + (f"，等待 {pending} 天（有交易所尚未披露，稍后重跑会自动补上）" if pending else ""))
     if built and not args.dry_run:
         # 先落盘一次：万一后面期货这一步出问题，份额历史不会白抓
         recompute_flows(dates, series, etfs)
@@ -706,7 +727,9 @@ def main():
     log("[4/5] 中金所期货持仓")
     if not args.no_futures:
         have_fut = set(fut.get("dates") or [])
-        need_fut = [d for d in (missing or calendar[-1:]) if d not in have_fut]
+        # 只给"份额已经齐了"的日子补期货，避免期货比份额多跑一天，页面口径打架
+        done_days = set(dates)
+        need_fut = [d for d in (missing or calendar[-1:]) if d not in have_fut and d in done_days]
         if need_fut:
             got = fetch_futures(need_fut, cfg.get("futures") or {}, workers=args.workers)
             for day, (contracts, totals) in got.items():
