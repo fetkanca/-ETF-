@@ -249,6 +249,14 @@ footer{text-align:center; color:var(--faint); font-size:11.5px; margin-top:26px}
     <span class="thint" id="rangeHint"></span>
   </div>
 
+  <section class="panel" id="recPanel" style="margin-bottom:14px; display:none">
+    <div class="ph">
+      <h2>份额回补进度<span class="ph-sub" id="recSub"></span></h2>
+      <div class="statbox" id="recStat"></div>
+    </div>
+    <div class="chart" id="chartRecover" style="height:200px"></div>
+  </section>
+
   <section class="panel" style="margin-bottom:14px">
     <div class="ph">
       <h2>每日估算净申赎（监控组合合计）</h2>
@@ -496,6 +504,133 @@ footer{text-align:center; color:var(--faint); font-size:11.5px; margin-top:26px}
   function restoreChart(chart) {
     var el = chart.getDom();
     if (el.style.height) { el.style.height = ""; chart.resize(); }
+  }
+
+  /* ---------- 渲染：份额回补进度 ---------- */
+  // "一月减持前"的基准日。换成别的参考日只改这一行（数据里没有这天就自动隐藏面板）
+  var RECOVER_REF = "2026-01-14";
+
+  function totalSharesSeries() {
+    var n = state.data.dates.length, out = new Array(n);
+    for (var i = 0; i < n; i++) {
+      var t = 0, has = false;
+      for (var j = 0; j < state.data.etfs.length; j++) {
+        var v = seriesOf(state.data.etfs[j].code).shares[i];
+        if (num(v) !== null) { t += v; has = true; }
+      }
+      out[i] = has ? Number(t.toFixed(2)) : null;
+    }
+    return out;
+  }
+
+  function recoverInfo(totals) {
+    var dates = state.data.dates;
+    var ri = dates.indexOf(RECOVER_REF);
+    if (ri < 0 || num(totals[ri]) === null) return null;
+    var trough = null, ti = ri;
+    for (var i = ri; i < dates.length; i++) {
+      if (num(totals[i]) !== null && (trough === null || totals[i] < trough)) { trough = totals[i]; ti = i; }
+    }
+    var now = totals[dates.length - 1];
+    var span = totals[ri] - trough;
+    var progress = span > 0 ? (now - trough) / span * 100 : 100;
+    progress = Math.max(0, Math.min(100, progress));
+    // 还差多少钱：逐只按各自现价折算
+    var gapMoney = 0;
+    state.data.etfs.forEach(function (e) {
+      var s = seriesOf(e.code);
+      var sh = s.shares[ri], nw = s.shares[dates.length - 1], p = last(s.close);
+      if (num(sh) !== null && num(nw) !== null && num(p) !== null) gapMoney += (sh - nw) * p;
+    });
+    return {
+      ref: totals[ri], refDate: dates[ri],
+      trough: trough, troughDate: dates[ti],
+      now: now, progress: progress,
+      gapShares: totals[ri] - now, gapMoney: gapMoney
+    };
+  }
+
+  function renderRecover() {
+    var panel = document.getElementById("recPanel");
+    var totals = totalSharesSeries();
+    var info = recoverInfo(totals);
+    if (!info) { if (panel) panel.style.display = "none"; return; }
+    if (panel) panel.style.display = "";
+
+    document.getElementById("recSub").textContent =
+      "基准 " + info.refDate + "（一月减持前）" + fmt(info.ref, 2) + " 亿份";
+    document.getElementById("recStat").innerHTML =
+      '<span class="sk">已回补</span>' +
+      '<span class="sv up">' + fmt(info.progress, 1) + '%</span>' +
+      '<span class="sd">还差 ' + fmt(info.gapShares, 2) + ' 亿份 · 约 ' + fmt(info.gapMoney, 0) + ' 亿元</span>';
+
+    var el = document.getElementById("chartRecover");
+    var chart = state.charts.rec || echarts.init(el);
+    state.charts.rec = chart;
+    var c = colors(), dates = state.data.dates;
+    chart.clear();
+    chart.setOption({
+      animationDuration: 500,
+      grid: { left: 8, right: 16, top: 24, bottom: 6, containLabel: true },
+      tooltip: {
+        trigger: "axis",
+        backgroundColor: "rgba(15,21,31,.94)", borderColor: "rgba(255,255,255,.12)",
+        textStyle: { color: "#e9edf5", fontSize: 12 },
+        formatter: function (ps) {
+          var p = ps[0];
+          var v = p.value;
+          var out = '<div style="font-weight:600;margin-bottom:5px">' + p.axisValue + "</div>" +
+            '<div><span style="color:#8590a3">组合份额合计</span> <b>' + (v === null ? "—" : fmt(v, 2) + " 亿份") + "</b></div>";
+          if (v !== null) {
+            var gap = info.ref - v;
+            out += '<div style="color:#8590a3;margin-top:3px">距基准 ' +
+              (gap > 0 ? "还差 " + fmt(gap, 2) : "已超出 " + fmt(-gap, 2)) + " 亿份</div>";
+          }
+          return out;
+        }
+      },
+      xAxis: {
+        type: "category", data: dates, boundaryGap: false,
+        axisLine: { lineStyle: { color: c.line } }, axisTick: { show: false },
+        axisLabel: { color: c.faint, fontSize: 11, formatter: function (v) { return v.slice(2); } }
+      },
+      yAxis: {
+        type: "value", scale: true,
+        axisLabel: { color: c.faint, fontSize: 11, formatter: axisNum },
+        splitLine: { lineStyle: { color: c.grid, type: "dashed" } }
+      },
+      dataZoom: [{ type: "inside", start: rangePercent(dates), end: 100 }],
+      series: [{
+        name: "组合份额合计", type: "line", data: totals,
+        smooth: true, symbol: "none",
+        lineStyle: { width: 2, color: COL.accent },
+        areaStyle: {
+          color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+            { offset: 0, color: "rgba(91,157,255,.13)" }, { offset: 1, color: "rgba(91,157,255,0)" }
+          ])
+        },
+        markLine: {
+          silent: true, symbol: "none", animation: false,
+          data: [{
+            yAxis: info.ref,
+            lineStyle: { color: COL.up, type: "dashed", width: 1.2, opacity: .85 },
+            label: {
+              formatter: "减持前 " + fmt(info.ref, 0),
+              color: COL.up, fontSize: 11, position: "insideStartTop"
+            }
+          }]
+        },
+        markPoint: {
+          symbol: "circle", symbolSize: 7, animation: false,
+          itemStyle: { color: COL.down },
+          label: {
+            formatter: "谷底 " + fmt(info.trough, 0),
+            color: c.muted, fontSize: 11, position: "top", distance: 6
+          },
+          data: [{ coord: [info.troughDate, info.trough] }]
+        }
+      }]
+    }, true);
   }
 
   function renderFlowChart() {
@@ -886,8 +1021,17 @@ footer{text-align:center; color:var(--faint); font-size:11.5px; margin-top:26px}
 
   function renderAll() {
     renderHeader(); renderBanners(); renderKpis();
-    renderFlowChart(); renderChips(); renderEtfChart(); renderFutChart();
+    renderRecover(); renderFlowChart(); renderChips(); renderEtfChart(); renderFutChart();
     renderTable(); renderBaseline(); applyRange(); linkCharts();
+  }
+
+  function allCharts() {
+    return [state.charts.rec, state.charts.flow, state.charts.etf, state.charts.fut].filter(Boolean);
+  }
+  function chartDates(chart) {
+    return chart === state.charts.fut
+      ? (((state.data.futures || {}).dates) || [])
+      : state.data.dates;
   }
 
   // 把当前时间范围同步到三张图，并更新提示文案
@@ -900,17 +1044,13 @@ footer{text-align:center; color:var(--faint); font-size:11.5px; margin-top:26px}
     var hintEl = document.getElementById("rangeHint");
     if (hintEl) hintEl.textContent = hint;
 
-    if (state.charts.flow) {
-      var p = rangePercent(dates);
-      state.charts.flow.setOption({ dataZoom: [{ start: p, end: 100 }, { start: p, end: 100 }] });
-    }
-    if (state.charts.etf) {
-      state.charts.etf.setOption({ dataZoom: [{ start: rangePercent(dates), end: 100 }] });
-    }
-    var fDates = (state.data.futures || {}).dates || [];
-    if (state.charts.fut && fDates.length) {
-      state.charts.fut.setOption({ dataZoom: [{ start: rangePercent(fDates), end: 100 }] });
-    }
+    allCharts().forEach(function (ch) {
+      var n = (ch.getOption().dataZoom || []).length || 1;
+      var p = rangePercent(chartDates(ch));
+      var arr = [];
+      for (var i = 0; i < n; i++) arr.push({ start: p, end: 100 });
+      ch.setOption({ dataZoom: arr });
+    });
   }
 
   // 三张图的缩放联动。
@@ -929,12 +1069,12 @@ footer{text-align:center; color:var(--faint); font-size:11.5px; margin-top:26px}
 
     state.zoomSyncing = true;
     try {
-      [state.charts.flow, state.charts.etf, state.charts.fut].forEach(function (ch) {
-        if (!ch || ch === source) return;
+      allCharts().forEach(function (ch) {
+        if (ch === source) return;
         var count = (ch.getOption().dataZoom || []).length || 1;
         var arr = [];
         for (var i = 0; i < count; i++) arr.push({ start: p0, end: p1 });
-        ch.setOption({ dataZoom: arr }, false, true);   // lazyUpdate：拖动时合并到下一帧，避免三图同时重绘卡顿
+        ch.setOption({ dataZoom: arr }, false, true);   // lazyUpdate：拖动时合并到下一帧，避免多图同时重绘卡顿
       });
     } finally {
       state.zoomSyncing = false;
@@ -970,8 +1110,7 @@ footer{text-align:center; color:var(--faint); font-size:11.5px; margin-top:26px}
   }
 
   function linkCharts() {
-    [state.charts.flow, state.charts.etf, state.charts.fut].forEach(function (ch) {
-      if (!ch) return;
+    allCharts().forEach(function (ch) {
       ch.off("datazoom");
       ch.on("datazoom", zoomListener(ch));
     });
