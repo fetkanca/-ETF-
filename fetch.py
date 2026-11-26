@@ -146,6 +146,24 @@ def tx_daily(symbol: str, beg: str, end: str):
     return out
 
 
+def tx_realtime(symbol: str):
+    """腾讯实时快照 → (日期, 当日成交均价)。
+
+    收盘后 成交额÷成交量 就是当天真实均价；用它补上 K 线缺的 amount。
+    """
+    try:
+        text = http_get(f"https://qt.gtimg.cn/q={symbol}", encoding="gbk", timeout=20, retries=2)
+        fields = text.split('"')[1].split("~")
+        day = norm_date(fields[30][:8]) if len(fields) > 30 else None
+        volume = parse_num(fields[6])          # 手
+        amount = parse_num(fields[37])         # 万元
+        if day and volume and amount and volume > 0:
+            return day, round(amount * 10000.0 / (volume * 100.0), 4)
+    except Exception:  # noqa: BLE001
+        pass
+    return None, None
+
+
 def fetch_trading_days(beg: str, end: str):
     try:
         url = ("https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=1.000001&klt=101&fqt=0"
@@ -193,10 +211,13 @@ def fetch_klines(etf, beg: str, end: str):
             return etf["code"], out, "eastmoney"
     except Exception:  # noqa: BLE001
         pass
-    # 备用：腾讯（只有收盘价，成交均价退回收盘价）
+    # 备用：腾讯（K 线只有收盘价，但实时快照带成交额，最新一天能算出精确均价）
     symbol = ("sh" if etf["exch"] == "SH" else "sz") + etf["code"]
     try:
         rows = tx_daily(symbol, beg, end)
+        rt_day, rt_vwap = tx_realtime(symbol)
+        if rows and rt_day in rows and rt_vwap:
+            rows[rt_day]["vwap"] = rt_vwap
     except Exception as exc:  # noqa: BLE001
         log(f"  ! {etf['code']} 行情全失败: {str(exc)[:60]}")
         rows = {}
