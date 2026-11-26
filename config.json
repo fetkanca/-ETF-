@@ -17,6 +17,13 @@
     }
   },
 
+  "valuation": {
+    "_comment": "指数估值面板的数据源。code 用中证指数公司官网的指数代码，start_year 是首次回补的起始年份。",
+    "code": "000852",
+    "name": "中证1000",
+    "start_year": 2015
+  },
+
   "etfs": [
     { "code": "510300", "name": "300ETF",        "full": "华泰柏瑞沪深300ETF",     "exch": "SH", "index": "沪深300",  "gjd_note": "汇金系第一大重仓，持有人占比极高" },
     { "code": "510310", "name": "300ETF易方达",  "full": "易方达沪深300ETF发起式", "exch": "SH", "index": "沪深300",  "gjd_note": "汇金资管重点增持" },

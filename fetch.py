@@ -239,6 +239,63 @@ def fetch_all_klines(etfs, beg, end, workers=6):
 
 
 # --------------------------------------------------------------------------
+# 2.5 指数估值（中证指数公司：指数点位 + 滚动市盈率历史）
+# --------------------------------------------------------------------------
+CSINDEX_URL = "https://www.csindex.com.cn/csindex-home/perf/index-perf"
+CSINDEX_REF = "https://www.csindex.com.cn/"
+
+
+def _csindex_year(code: str, year: int):
+    url = f"{CSINDEX_URL}?indexCode={code}&startDate={year}0101&endDate={year}1231"
+    payload = json.loads(http_get(url, referer=CSINDEX_REF, timeout=90, retries=2))
+    out = {}
+    for row in payload.get("data") or []:
+        day = norm_date(row.get("tradeDate"))
+        close = parse_num(row.get("close"))
+        pe = parse_num(row.get("peg"))      # 中证口径的滚动市盈率
+        if day and close is not None:
+            out[day] = (round(close, 2), round(pe, 2) if pe is not None else None)
+    return out
+
+
+def fetch_valuation(code: str, existing=None, start_year: int = 2015):
+    """拉取指数点位 + 滚动市盈率。已有数据时只刷新最近两年。"""
+    merged = {}
+    if existing and existing.get("dates"):
+        for i, day in enumerate(existing["dates"]):
+            close = existing["close"][i] if i < len(existing["close"]) else None
+            pe = existing["pe"][i] if i < len(existing.get("pe") or []) else None
+            if close is not None:
+                merged[day] = (close, pe)
+
+    now_year = datetime.now(TZ_CN).year
+    if merged:
+        years = [now_year - 1, now_year]                    # 日常：只刷最近两年
+    else:
+        years = list(range(start_year, now_year + 1))       # 首次：从 2015 起
+    got = 0
+    for year in years:
+        try:
+            block = _csindex_year(code, year)
+        except Exception as exc:  # noqa: BLE001
+            log(f"  ! 估值 {year} 年失败: {str(exc)[:60]}")
+            continue
+        merged.update(block)
+        got += len(block)
+        time.sleep(0.2)
+    if not merged:
+        return None
+    days = sorted(merged)
+    log(f"  · 估值 {code} {len(days)} 个交易日（本次新增/更新 {got}）  {days[0]} ~ {days[-1]}")
+    return {
+        "code": code,
+        "dates": days,
+        "close": [merged[d][0] for d in days],
+        "pe": [merged[d][1] for d in days],
+    }
+
+
+# --------------------------------------------------------------------------
 # 3. 上交所每日份额（按日期查询，单位：万份）
 # --------------------------------------------------------------------------
 def _sse_one(day, wanted):
@@ -560,7 +617,7 @@ def upsert_futures(futures, day, contracts, totals, limit):
     futures["latest"] = {"date": day, "contracts": contracts, "totals": totals}
 
 
-def build_payload(cfg, dates, series, futures, sample=False):
+def build_payload(cfg, dates, series, futures, sample=False, valuation=None):
     baseline = cfg.get("baseline") or {}
     return {
         "sample": bool(sample),
@@ -585,6 +642,7 @@ def build_payload(cfg, dates, series, futures, sample=False):
         "dates": dates,
         "series": series,
         "futures": futures,
+        "valuation": valuation,
     }
 
 
@@ -744,6 +802,15 @@ def main():
     log("[2/5] 行情历史（收盘价 / 成交均价）")
     klines = fetch_all_klines(etfs, beg, end, workers=args.workers)
 
+    val_cfg = cfg.get("valuation") or {}
+    valuation = None
+    if val_cfg.get("code"):
+        valuation = fetch_valuation(
+            val_cfg["code"],
+            (existing or {}).get("valuation"),
+            int(val_cfg.get("start_year") or 2015),
+        )
+
     log("[3/5] 交易所份额")
     sse = {}
     if wanted_sh:
@@ -788,7 +855,7 @@ def main():
     if built and not args.dry_run:
         # 先落盘一次：万一后面期货这一步出问题，份额历史不会白抓
         recompute_flows(dates, series, etfs)
-        write_output(build_payload(cfg, dates, series, fut, sample=False))
+        write_output(build_payload(cfg, dates, series, fut, sample=False, valuation=valuation))
 
     log("[4/5] 中金所期货持仓")
     if not args.no_futures:
@@ -812,7 +879,7 @@ def main():
     if args.dry_run:
         log("  (--dry-run，未写入文件)")
         return 0
-    write_output(build_payload(cfg, dates, series, fut, sample=False))
+    write_output(build_payload(cfg, dates, series, fut, sample=False, valuation=valuation))
     return 0
 
 

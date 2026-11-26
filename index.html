@@ -287,6 +287,14 @@ footer{text-align:center; color:var(--faint); font-size:11.5px; margin-top:26px}
     </section>
   </div>
 
+  <section class="panel" id="valPanel" style="margin-bottom:14px; display:none">
+    <div class="ph">
+      <h2>中证1000 估值<span class="ph-sub" id="valSub"></span></h2>
+      <div class="statbox" id="valStat"></div>
+    </div>
+    <div class="chart" id="chartVal" style="height:250px"></div>
+  </section>
+
   <section class="panel" style="margin-bottom:14px">
     <div class="ph">
       <h2>最新快照</h2>
@@ -630,6 +638,117 @@ footer{text-align:center; color:var(--faint); font-size:11.5px; margin-top:26px}
           data: [{ coord: [info.troughDate, info.trough] }]
         }
       }]
+    }, true);
+  }
+
+  /* ---------- 渲染：指数估值 ---------- */
+  function renderValuation() {
+    var v = state.data.valuation;
+    var panel = document.getElementById("valPanel");
+    if (!v || !v.dates || !v.dates.length) { if (panel) panel.style.display = "none"; return; }
+    if (panel) panel.style.display = "";
+
+    var n = v.dates.length, last = n - 1;
+    var pe = num(v.pe[last]), close = num(v.close[last]);
+    var vals = (v.pe || []).filter(function (x) { return num(x) !== null; })
+      .slice().sort(function (a, b) { return a - b; });
+    var pct = null, median = null;
+    if (vals.length && pe !== null) {
+      var rank = 0;
+      for (var i = 0; i < vals.length; i++) if (vals[i] <= pe + 1e-9) rank++;
+      pct = rank / vals.length * 100;
+      median = vals[Math.floor(vals.length * 0.5)];
+    }
+
+    var etfIdx = (state.data.etfs[0] || {}).index || "";
+    document.getElementById("valSub").textContent =
+      (v.name || v.code) + " · 滚动市盈率（2015 年起 " + vals.length + " 个交易日）";
+    document.getElementById("valStat").innerHTML =
+      '<span class="sk">当前 PE</span>' +
+      '<span class="sv">' + fmt(pe, 2) + '</span>' +
+      '<span class="sd">历史百分位 ' + (pct === null ? "—" : fmt(pct, 1) + "%") + '</span>' +
+      '<span class="sd muted">· 指数 ' + fmt(close, 2) + '</span>';
+
+    var el = document.getElementById("chartVal");
+    var chart = state.charts.val || echarts.init(el);
+    state.charts.val = chart;
+    var c = colors();
+    chart.clear();
+    chart.setOption({
+      animationDuration: 500,
+      grid: { left: 8, right: 16, top: 30, bottom: 38, containLabel: true },
+      tooltip: {
+        trigger: "axis",
+        backgroundColor: "rgba(15,21,31,.94)", borderColor: "rgba(255,255,255,.12)",
+        textStyle: { color: "#e9edf5", fontSize: 12 },
+        formatter: function (ps) {
+          var out = '<div style="font-weight:600;margin-bottom:6px">' + ps[0].axisValue + "</div>";
+          ps.forEach(function (p) {
+            var val = p.value;
+            out += '<div style="display:flex;justify-content:space-between;gap:18px">' +
+              '<span style="color:#8590a3">' + p.marker + p.seriesName + "</span>" +
+              '<b style="color:' + p.color + '">' +
+              (val === null ? "—" : fmt(val, p.seriesName === "滚动市盈率" ? 2 : 2)) + "</b></div>";
+          });
+          return out;
+        }
+      },
+      legend: {
+        top: 0, right: 0, itemWidth: 8, itemHeight: 8, icon: "roundRect",
+        textStyle: { color: c.muted, fontSize: 11.5 }
+      },
+      xAxis: {
+        type: "category", data: v.dates, boundaryGap: false,
+        axisLine: { lineStyle: { color: c.line } }, axisTick: { show: false },
+        axisLabel: {
+          color: c.faint, fontSize: 11, hideOverlap: true, interval: "auto",
+          formatter: function (x) { return x.slice(2); }
+        }
+      },
+      yAxis: [
+        {
+          type: "value", name: "指数", scale: true,
+          nameTextStyle: { color: c.faint, fontSize: 11, padding: [0, 0, 0, -20] },
+          axisLabel: { color: c.faint, fontSize: 11, formatter: axisNum },
+          splitLine: { lineStyle: { color: c.grid, type: "dashed" } }
+        },
+        {
+          type: "value", name: "PE", scale: true,
+          nameTextStyle: { color: c.faint, fontSize: 11, padding: [0, -12, 0, 0] },
+          axisLabel: { color: c.faint, fontSize: 11, formatter: axisNum },
+          splitLine: { show: false }
+        }
+      ],
+      dataZoom: [
+        { type: "inside", start: 0, end: 100 },
+        {
+          type: "slider", height: 14, bottom: 6, start: 0, end: 100,
+          borderColor: "transparent", backgroundColor: "rgba(130,142,160,.10)",
+          fillerColor: "rgba(91,157,255,.16)", handleSize: 16,
+          handleStyle: { color: COL.accent, borderColor: "transparent" },
+          dataBackground: { lineStyle: { opacity: .25 }, areaStyle: { opacity: .10 } },
+          textStyle: { color: c.faint, fontSize: 10 },
+          labelFormatter: function (x) { return x == null ? "" : String(x).slice(0, 4); }
+        }
+      ],
+      series: [
+        {
+          name: "指数", type: "line", data: v.close, yAxisIndex: 0,
+          symbol: "none", lineStyle: { width: 1.4, color: COL.accent, opacity: .85 }
+        },
+        {
+          name: "滚动市盈率", type: "line", data: v.pe, yAxisIndex: 1,
+          symbol: "none", lineStyle: { width: 1.6, color: "#f2b03d" },
+          markLine: median === null ? undefined : {
+            silent: true, symbol: "none", animation: false,
+            data: [{
+              yAxis: median,
+              lineStyle: { color: c.muted, type: "dashed", width: 1, opacity: .6 },
+              label: { formatter: "PE 中位数 " + fmt(median, 1), color: c.muted, fontSize: 10.5, position: "insideEndTop" }
+            }]
+          }
+        }
+      ]
     }, true);
   }
 
@@ -1022,7 +1141,7 @@ footer{text-align:center; color:var(--faint); font-size:11.5px; margin-top:26px}
   function renderAll() {
     renderHeader(); renderBanners(); renderKpis();
     renderRecover(); renderFlowChart(); renderChips(); renderEtfChart(); renderFutChart();
-    renderTable(); renderBaseline(); applyRange(); linkCharts();
+    renderValuation(); renderTable(); renderBaseline(); applyRange(); linkCharts();
   }
 
   function allCharts() {
