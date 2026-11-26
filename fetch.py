@@ -124,14 +124,43 @@ def norm_date(value):
 # --------------------------------------------------------------------------
 # 1. 交易日历（上证指数日 K）
 # --------------------------------------------------------------------------
+def tx_daily(symbol: str, beg: str, end: str):
+    """腾讯行情日 K 备用通道。返回 {date: {"close": float, "vwap": float}}。
+
+    腾讯这个接口不给成交额，所以 vwap 只能退回收盘价（差异通常在 0.5% 以内）。
+    """
+    span = (datetime.strptime(end, "%Y-%m-%d") - datetime.strptime(beg, "%Y-%m-%d")).days
+    count = max(30, min(800, int(span * 1.7) + 20))
+    url = (f"https://web.ifzq.gtimg.cn/appstock/app/kline/kline"
+           f"?param={symbol},day,{beg},{end},{count}")
+    payload = json.loads(http_get(url, timeout=30))
+    block = ((payload.get("data") or {}).get(symbol) or {}).get("day") or []
+    out = {}
+    for row in block:
+        if len(row) < 5:
+            continue
+        day = norm_date(row[0])
+        close = parse_num(row[2])          # [date, open, close, high, low, volume]
+        if day and close is not None:
+            out[day] = {"close": close, "vwap": close}
+    return out
+
+
 def fetch_trading_days(beg: str, end: str):
-    url = ("https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=1.000001&klt=101&fqt=0"
-           f"&beg={beg.replace('-', '')}&end={end.replace('-', '')}"
-           "&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57")
-    payload = json.loads(http_get(url, referer=EM_REF))
-    klines = (payload.get("data") or {}).get("klines") or []
-    days = [line.split(",")[0] for line in klines]
-    log(f"  · 交易日历 {len(days)} 天  {days[0] if days else '-'} ~ {days[-1] if days else '-'}")
+    try:
+        url = ("https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=1.000001&klt=101&fqt=0"
+               f"&beg={beg.replace('-', '')}&end={end.replace('-', '')}"
+               "&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57")
+        payload = json.loads(http_get(url, referer=EM_REF, retries=2))
+        klines = (payload.get("data") or {}).get("klines") or []
+        days = [line.split(",")[0] for line in klines]
+        if days:
+            log(f"  · 交易日历 {len(days)} 天  {days[0]} ~ {days[-1]}（东财）")
+            return days
+    except Exception as exc:  # noqa: BLE001
+        log(f"  ! 东财交易日历失败（{str(exc)[:60]}），改用腾讯")
+    days = sorted(tx_daily("sh000001", beg, end).keys())
+    log(f"  · 交易日历 {len(days)} 天  {days[0] if days else '-'} ~ {days[-1] if days else '-'}（腾讯）")
     return days
 
 
@@ -143,32 +172,48 @@ def fetch_klines(etf, beg: str, end: str):
     url = (f"https://push2his.eastmoney.com/api/qt/stock/kline/get?secid={secid}&klt=101&fqt=0"
            f"&beg={beg.replace('-', '')}&end={end.replace('-', '')}"
            "&fields1=f1,f2,f3,f4,f5,f6&fields2=f51,f52,f53,f54,f55,f56,f57")
-    payload = json.loads(http_get(url, referer=EM_REF))
-    out = {}
-    for line in (payload.get("data") or {}).get("klines") or []:
-        parts = line.split(",")
-        if len(parts) < 7:
-            continue
-        day, close = parts[0], parse_num(parts[2])
-        volume, amount = parse_num(parts[5]), parse_num(parts[6])
-        if close is None:
-            continue
-        vwap = close
-        if volume and amount and volume > 0:
-            calc = amount / (volume * 100.0)          # 成交量单位：手
-            if 0.5 <= calc / close <= 2.0:
-                vwap = calc
-        out[day] = {"close": close, "vwap": round(vwap, 4)}
-    return etf["code"], out
+    try:
+        payload = json.loads(http_get(url, referer=EM_REF, retries=2))
+        out = {}
+        for line in (payload.get("data") or {}).get("klines") or []:
+            parts = line.split(",")
+            if len(parts) < 7:
+                continue
+            day, close = parts[0], parse_num(parts[2])
+            volume, amount = parse_num(parts[5]), parse_num(parts[6])
+            if close is None:
+                continue
+            vwap = close
+            if volume and amount and volume > 0:
+                calc = amount / (volume * 100.0)          # 成交量单位：手
+                if 0.5 <= calc / close <= 2.0:
+                    vwap = calc
+            out[day] = {"close": close, "vwap": round(vwap, 4)}
+        if out:
+            return etf["code"], out, "eastmoney"
+    except Exception:  # noqa: BLE001
+        pass
+    # 备用：腾讯（只有收盘价，成交均价退回收盘价）
+    symbol = ("sh" if etf["exch"] == "SH" else "sz") + etf["code"]
+    try:
+        rows = tx_daily(symbol, beg, end)
+    except Exception as exc:  # noqa: BLE001
+        log(f"  ! {etf['code']} 行情全失败: {str(exc)[:60]}")
+        rows = {}
+    return etf["code"], rows, ("tencent" if rows else "none")
 
 
 def fetch_all_klines(etfs, beg, end, workers=6):
-    result = {}
+    result, sources = {}, {}
     with futures.ThreadPoolExecutor(max_workers=workers) as pool:
-        for code, rows in pool.map(lambda e: fetch_klines(e, beg, end), etfs):
+        for code, rows, src in pool.map(lambda e: fetch_klines(e, beg, end), etfs):
             result[code] = rows
+            sources[src] = sources.get(src, 0) + 1
     ok = sum(1 for v in result.values() if v)
-    log(f"  · 行情历史 {ok}/{len(etfs)} 只")
+    log(f"  · 行情历史 {ok}/{len(etfs)} 只  " +
+        "  ".join(f"{k}:{v}" for k, v in sources.items()))
+    if sources.get("tencent"):
+        log("  ! 有标的走了腾讯备用通道，当日成交均价用收盘价代替（误差通常 <0.5%）")
     return result
 
 

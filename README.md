@@ -95,7 +95,7 @@ etf-tracker/
 
 ### GitHub Actions + Pages（推荐：免费、地址固定、自带 HTTPS）
 
-仓库里已带 `.github/workflows/update.yml`，每个工作日北京时间 23:40 自动抓取并提交 `data/data.json`。
+仓库里已带 `.github/workflows/update.yml`，每个工作日北京时间 **23:40** 自动抓取并提交 `data/data.json`，**00:40** 再兜底一次（深交所的日频报表有时会拖到 23:00 之后才生成）。
 
 1. 把整个 `etf-tracker/` 推到一个 GitHub 仓库（公开或私有都行）
 2. Settings → Pages → Source 选 `Deploy from a branch`，分支 `main`、目录 `/ (root)`
