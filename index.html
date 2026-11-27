@@ -968,7 +968,7 @@ footer{text-align:center; color:var(--faint); font-size:11.5px; margin-top:26px}
       '（分位 ' + fmt(pctile(anns, annNow), 0) + '%）</span>' +
       '<span class="sd muted">· 用量 ' + (b.ann_symbol[last] || "-") + '，剩 ' + (b.dte[last] ?? "-") + ' 天</span>';
 
-    function baseOption(title, data, color, minZero, yRange) {
+    function baseOption(title, data, color, minZero, yRange, withArea) {
       return {
         animationDuration: 400,
         grid: { left: 8, right: 16, top: 26, bottom: 4, containLabel: true },
@@ -1011,7 +1011,7 @@ footer{text-align:center; color:var(--faint); font-size:11.5px; margin-top:26px}
         series: [{
           type: "line", data: data, symbol: "none",
           lineStyle: { width: 1.4, color: color },
-          areaStyle: {
+          areaStyle: withArea === false ? undefined : {
             color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
               { offset: 0, color: color.replace("rgb", "rgba").replace(")", ",.16)") },
               { offset: 1, color: "rgba(0,0,0,0)" }
@@ -1033,7 +1033,7 @@ footer{text-align:center; color:var(--faint); font-size:11.5px; margin-top:26px}
     var chAnn = state.charts.basisAnn || echarts.init(document.getElementById("chartBasisAnn"));
     state.charts.basisAnn = chAnn;
     restoreChart(chAnn); chAnn.clear();
-    chAnn.setOption(baseOption("年化贴水率（剩余 ≤ 7 天换次月；纵轴截断在 ±60%，避免临交割尖刺压扁整体）", b.ann, "#f2b03d", true, [-60, 60]), true);
+    chAnn.setOption(baseOption("年化贴水率（剩余 ≤ 7 天换次月；纵轴 ±60%）", b.ann, "#f2b03d", true, [-60, 60], false), true);
 
     // 上下两图缩放联动
     if (!state.basisLinked) {

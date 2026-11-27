@@ -373,8 +373,8 @@ def fetch_basis(index_map, existing=None, months_back=40):
             if not spot:
                 continue
             dte = (expiry - date.fromisoformat(day)).days
-            if dte < 0 or dte > 32:
-                continue          # 只保留它当"当月"的那一段
+            if dte < 0 or dte > 75:
+                continue          # 保留当月 + 次月：0~32 天是当月，32~62 天是次月
             raw.setdefault(day, []).append((dte, (close - spot) / spot * 100.0, sym))
         time.sleep(0.05)
 
