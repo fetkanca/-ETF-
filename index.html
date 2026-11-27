@@ -1012,7 +1012,15 @@ footer{text-align:center; color:var(--faint); font-size:11.5px; margin-top:26px}
           scale: !yRange,
           min: yRange ? yRange[0] : null,
           max: yRange ? yRange[1] : null,
-          axisLabel: { color: c.faint, fontSize: 11, formatter: function (v) { return v + "%"; } },
+          inverse: !!yRange,          // 贴水图：0 在上，贴水越深越往下
+          axisLabel: {
+            color: c.faint, fontSize: 11,
+            formatter: function (v) {
+              if (!yRange) return v + "%";
+              if (v < 0) return "升水 " + Math.abs(v) + "%";
+              return v + "%";
+            }
+          },
           splitLine: { lineStyle: { color: c.grid, type: "dashed" } }
         },
         series: [{
@@ -1041,8 +1049,8 @@ footer{text-align:center; color:var(--faint); font-size:11.5px; margin-top:26px}
     state.charts.basisAnn = chAnn;
     restoreChart(chAnn); chAnn.clear();
     var annDisp = (b.ann || []).map(function (x) { return num(x) === null ? null : -x; });
-    chAnn.setOption(baseOption("年化贴水幅度（正数=贴水，负数=升水；剩余 ≤ 7 天换次月，纵轴 ±60%）",
-                               annDisp, "#f2b03d", true, [-60, 60], false), true);
+    chAnn.setOption(baseOption("年化贴水幅度（0 在上，贴水越深越往下；上方为升水；剩余 ≤ 7 天换次月）",
+                               annDisp, "#f2b03d", true, [-20, 50], false), true);
 
     // 上下两图缩放联动
     if (!state.basisLinked) {
