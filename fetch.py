@@ -296,6 +296,130 @@ def fetch_valuation(code: str, existing=None, start_year: int = 2015):
 
 
 # --------------------------------------------------------------------------
+# 2.6 IM 基差 / 贴水（当月合约 vs 中证1000 现货）
+# --------------------------------------------------------------------------
+SINA_IM_URL = ("https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20_{sym}="
+               "/InnerFuturesNewService.getDailyKLine?symbol={sym}")
+ROLL_DTE = 7          # 剩余自然日 ≤ 7 天就换到次月（避免交割周失真）
+
+
+def _third_friday(year: int, month: int):
+    out = []
+    for d in range(1, 32):
+        try:
+            day = date(year, month, d)
+        except ValueError:
+            continue
+        if day.weekday() == 4:
+            out.append(day)
+    return out[2] if len(out) >= 3 else None
+
+
+def _im_symbol(year: int, month: int) -> str:
+    return f"IM{year % 100:02d}{month:02d}"
+
+
+def fetch_im_contract(symbol: str):
+    """新浪内盘期货日 K，返回 {date: 收盘价}。"""
+    try:
+        txt = http_get(SINA_IM_URL.format(sym=symbol), timeout=25, retries=2)
+    except Exception:  # noqa: BLE001
+        return {}
+    m = re.search(r"\((\[.*\])\)", txt, re.S)
+    if not m:
+        return {}
+    try:
+        rows = json.loads(m.group(1))
+    except json.JSONDecodeError:
+        return {}
+    out = {}
+    for row in rows:
+        day = norm_date(row.get("d"))
+        close = parse_num(row.get("c"))
+        if day and close is not None:
+            out[day] = close
+    return out
+
+
+def fetch_basis(index_map, existing=None, months_back=40):
+    """返回两条曲线：
+    raw   —— 当月合约基差率(%)，不加工；交割日那天强制记 0（按交割规则必然收敛）
+    ann   —— 剩余天数 ≤ ROLL_DTE 就换次月后的年化贴水率(%)
+    """
+    today = datetime.now(TZ_CN).date()
+    # 月份序列：往前 months_back 个月，再往后 2 个月（次月/下月合约也要拉，否则最近几天没有候选）
+    abs_now = today.year * 12 + (today.month - 1)
+    months = [((abs_now - k) // 12, (abs_now - k) % 12 + 1)
+              for k in range(months_back - 1, -3, -1)]
+    if existing and existing.get("dates"):
+        # 已有数据时只刷新最近几个月，其余沿用
+        recent = set(existing["dates"][-90:])
+        keep_from = min(recent) if recent else None
+        if keep_from:
+            fy, fm = int(keep_from[:4]), int(keep_from[5:7])
+            months = [(yy, mm) for yy, mm in months if (yy, mm) >= (fy, fm)]
+
+    raw = {}      # date -> [(dte, rate, symbol)]
+    for y, m in months:
+        sym = _im_symbol(y, m)
+        expiry = _third_friday(y, m)
+        if expiry is None:
+            continue
+        closes = fetch_im_contract(sym)
+        if not closes:
+            continue
+        for day, close in closes.items():
+            spot = index_map.get(day)
+            if not spot:
+                continue
+            dte = (expiry - date.fromisoformat(day)).days
+            if dte < 0 or dte > 32:
+                continue          # 只保留它当"当月"的那一段
+            raw.setdefault(day, []).append((dte, (close - spot) / spot * 100.0, sym))
+        time.sleep(0.05)
+
+    if not raw:
+        return existing
+
+    # 与已有数据合并（增量刷新只覆盖最近几个月，老数据保留）
+    merged = {}
+    if existing and existing.get("dates"):
+        for i, day in enumerate(existing["dates"]):
+            try:
+                merged[day] = (existing["raw"][i], existing["raw_symbol"][i],
+                               existing["ann"][i], existing["ann_symbol"][i], existing["dte"][i])
+            except (KeyError, IndexError):
+                continue
+
+    updated = 0
+    for day in sorted(raw):
+        cands = sorted(raw[day])                      # 按 dte 升序
+        front = cands[0]                              # 当月
+        pick = next((c for c in cands if c[0] > ROLL_DTE), cands[-1])
+        ann_val = round(pick[1] * 365.0 / pick[0], 2) if pick[0] > 0 else None
+        merged[day] = (
+            0.0 if front[0] == 0 else round(front[1], 4),   # 交割日按交割规则必然收敛到 0
+            front[2],
+            ann_val,
+            pick[2],
+            pick[0],
+        )
+        updated += 1
+
+    dates = sorted(merged)
+    log(f"  · IM 贴水 {len(dates)} 个交易日  {dates[0]} ~ {dates[-1]}  （本次更新 {updated} 天）"
+        f"  当日 {merged[dates[-1]][3]}（剩余 {merged[dates[-1]][4]} 天）年化 {merged[dates[-1]][2]}%")
+    return {
+        "dates": dates,
+        "raw": [merged[d][0] for d in dates],
+        "raw_symbol": [merged[d][1] for d in dates],
+        "ann": [merged[d][2] for d in dates],
+        "ann_symbol": [merged[d][3] for d in dates],
+        "dte": [merged[d][4] for d in dates],
+    }
+
+
+# --------------------------------------------------------------------------
 # 3. 上交所每日份额（按日期查询，单位：万份）
 # --------------------------------------------------------------------------
 def _sse_one(day, wanted):
@@ -617,7 +741,7 @@ def upsert_futures(futures, day, contracts, totals, limit):
     futures["latest"] = {"date": day, "contracts": contracts, "totals": totals}
 
 
-def build_payload(cfg, dates, series, futures, sample=False, valuation=None):
+def build_payload(cfg, dates, series, futures, sample=False, valuation=None, basis=None):
     baseline = cfg.get("baseline") or {}
     return {
         "sample": bool(sample),
@@ -643,6 +767,7 @@ def build_payload(cfg, dates, series, futures, sample=False, valuation=None):
         "series": series,
         "futures": futures,
         "valuation": valuation,
+        "basis": basis,
     }
 
 
@@ -811,6 +936,11 @@ def main():
             int(val_cfg.get("start_year") or 2015),
         )
 
+    basis = None
+    if valuation and valuation.get("dates"):
+        index_map = {d: c for d, c in zip(valuation["dates"], valuation["close"])}
+        basis = fetch_basis(index_map, (existing or {}).get("basis"))
+
     log("[3/5] 交易所份额")
     sse = {}
     if wanted_sh:
@@ -855,7 +985,7 @@ def main():
     if built and not args.dry_run:
         # 先落盘一次：万一后面期货这一步出问题，份额历史不会白抓
         recompute_flows(dates, series, etfs)
-        write_output(build_payload(cfg, dates, series, fut, sample=False, valuation=valuation))
+        write_output(build_payload(cfg, dates, series, fut, sample=False, valuation=valuation, basis=basis))
 
     log("[4/5] 中金所期货持仓")
     if not args.no_futures:
@@ -879,7 +1009,7 @@ def main():
     if args.dry_run:
         log("  (--dry-run，未写入文件)")
         return 0
-    write_output(build_payload(cfg, dates, series, fut, sample=False, valuation=valuation))
+    write_output(build_payload(cfg, dates, series, fut, sample=False, valuation=valuation, basis=basis))
     return 0
 
 

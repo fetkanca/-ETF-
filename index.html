@@ -268,24 +268,23 @@ footer{text-align:center; color:var(--faint); font-size:11.5px; margin-top:26px}
     <div class="chart" id="chartFlow"></div>
   </section>
 
-  <div class="grid2">
-    <section class="panel">
-      <div class="ph">
-        <h2>单只 ETF 明细</h2>
-        <div class="statbox" id="etfStat"></div>
-      </div>
-      <div class="chips" id="chips"></div>
-      <div class="chart" id="chartEtf"></div>
-    </section>
+  <section class="panel" style="margin-bottom:14px">
+    <div class="ph">
+      <h2>单只 ETF 明细</h2>
+      <div class="statbox" id="etfStat"></div>
+    </div>
+    <div class="chips" id="chips"></div>
+    <div class="chart" id="chartEtf" style="height:320px"></div>
+  </section>
 
-    <section class="panel">
-      <div class="ph">
-        <h2>股指期货净空头</h2>
-        <div class="hint" id="futHint">中信期货席位 · 品种合计</div>
-      </div>
-      <div class="chart" id="chartFut"></div>
-    </section>
-  </div>
+  <section class="panel" id="basisPanel" style="margin-bottom:14px; display:none">
+    <div class="ph">
+      <h2>IM 基差 / 贴水<span class="ph-sub">当月合约 vs 中证1000 现货</span></h2>
+      <div class="statbox" id="basisStat"></div>
+    </div>
+    <div class="chart" id="chartBasisRaw" style="height:170px"></div>
+    <div class="chart" id="chartBasisAnn" style="height:170px; margin-top:2px"></div>
+  </section>
 
   <section class="panel" id="valPanel" style="margin-bottom:14px; display:none">
     <div class="ph">
@@ -488,8 +487,28 @@ footer{text-align:center; color:var(--faint); font-size:11.5px; margin-top:26px}
         d: "约一个月资金动向" },
       { k: "组合份额合计", v: fmt(sharesTotal, 2), unit: "亿份", c: "",
         d: "约合 " + fmt(valueTotal, 0) + " 亿元市值" },
-      { k: "期货净空头合计", v: fmt(futLast, 0), unit: "手", c: futDelta > 0 ? "up" : (futDelta < 0 ? "downn" : ""),
-        d: num(futDelta) === null ? "中信期货席位 · 四品种合计" : "较上一交易日 " + signed(futDelta, 0) + " 手" }
+      (function () {
+        var b = state.data.basis;
+        if (!b || !b.dates || !b.dates.length) {
+          return { k: "期货净空头合计", v: fmt(futLast, 0), unit: "手",
+            c: futDelta > 0 ? "up" : (futDelta < 0 ? "downn" : ""),
+            d: "中信期货席位 · 四品种合计" };
+        }
+        var ann = num(b.ann[b.ann.length - 1]);
+        var arr = (b.ann || []).filter(function (x) { return num(x) !== null; }).sort(function (x, y) { return x - y; });
+        var pct = null;
+        if (ann !== null && arr.length) {
+          var r = 0;
+          for (var i = 0; i < arr.length; i++) if (arr[i] <= ann) r++;
+          pct = r / arr.length * 100;
+        }
+        return {
+          k: "IM 年化贴水", v: fmt(ann, 1), unit: "%",
+          c: cls(ann),
+          d: "当月基差 " + fmt(num(b.raw[b.raw.length - 1]), 2) + "%" +
+             (pct === null ? "" : " · 分位 " + fmt(pct, 0) + "%")
+        };
+      })()
     ];
     document.getElementById("kpis").innerHTML = cards.map(function (c) {
       return '<div class="kpi"><div class="k">' + c.k + '</div>' +
@@ -923,64 +942,114 @@ footer{text-align:center; color:var(--faint); font-size:11.5px; margin-top:26px}
     }, true);
   }
 
-  function renderFutChart() {
-    var fu = state.data.futures || {};
-    var el = document.getElementById("chartFut");
-    var chart = state.charts.fut || echarts.init(el);
-    state.charts.fut = chart;
-    var c = colors();
-    var dates = fu.dates || [], keys = fu.series ? Object.keys(fu.series) : [];
-    if (!keys.length || dates.length < 2) {
-      emptyHint(chart, dates.length === 1 ? "期货持仓只有 1 个交易日的数据。\n每日运行 fetch.py 即可累积。" : "暂无期货持仓数据");
+  function renderBasisChart() {
+    var b = state.data.basis;
+    var panel = document.getElementById("basisPanel");
+    if (!b || !b.dates || b.dates.length < 2) {
+      if (panel) panel.style.display = "none";
       return;
     }
-    var meta = state.data.futures_meta || {}, names = meta.names || {};
-    restoreChart(chart);
-    chart.clear();
-    chart.setOption({
-      animationDuration: 500,
-      grid: { left: 8, right: 14, top: 30, bottom: 6, containLabel: true },
-      tooltip: {
-        trigger: "axis",
-        backgroundColor: "rgba(15,21,31,.94)", borderColor: "rgba(255,255,255,.12)",
-        textStyle: { color: "#e9edf5", fontSize: 12 },
-        formatter: function (ps) {
-          var out = '<div style="font-weight:600;margin-bottom:6px">' + ps[0].axisValue + "</div>";
-          var tot = 0, has = false;
-          ps.forEach(function (p) {
-            if (p.value !== null && p.value !== undefined) { tot += p.value; has = true; }
-            out += '<div style="display:flex;justify-content:space-between;gap:18px">' +
-              "<span>" + p.marker + p.seriesName + "</span>" +
-              '<b style="color:' + p.color + '">' + (p.value === null ? "—" : fmt(p.value, 0)) + "</b></div>";
-          });
-          if (has) out += '<div style="margin-top:5px;padding-top:5px;border-top:1px solid rgba(255,255,255,.1);display:flex;justify-content:space-between;gap:18px">' +
-            '<span style="color:#8590a3">合计净空头</span><b>' + fmt(tot, 0) + "</b></div>";
-          return out;
-        }
-      },
-      legend: {
-        top: 0, right: 0, itemWidth: 8, itemHeight: 8, icon: "roundRect",
-        textStyle: { color: c.muted, fontSize: 11.5 }
-      },
-      xAxis: {
-        type: "category", data: dates, boundaryGap: false,
-        axisLine: { lineStyle: { color: c.line } }, axisTick: { show: false },
-        axisLabel: { color: c.faint, fontSize: 11, formatter: function (v) { return v.slice(5); } }
-      },
-      dataZoom: [
-        { type: "inside", start: rangePercent(dates), end: 100 }
-      ],
-      yAxis: {
-        type: "value", axisLabel: { color: c.faint, fontSize: 11, formatter: axisNum },
-        splitLine: { lineStyle: { color: c.grid, type: "dashed" } }
-      },
-      series: keys.map(function (k) {
-        return {
-          name: k + " " + (names[k] || ""), type: "line", data: (fu.series[k].net || []),
-          smooth: true, symbol: "none", lineStyle: { width: 1.8, color: PRODUCT_COLORS[k] || COL.accent }
+    if (panel) panel.style.display = "";
+    var c = colors();
+    var n = b.dates.length, last = n - 1;
+    var rawNow = num(b.raw[last]), annNow = num(b.ann[last]);
+    var raws = (b.raw || []).filter(function (x) { return num(x) !== null; }).sort(function (a, b2) { return a - b2; });
+    var anns = (b.ann || []).filter(function (x) { return num(x) !== null; }).sort(function (a, b2) { return a - b2; });
+    function pctile(arr, v) {
+      if (v === null || !arr.length) return null;
+      var r = 0;
+      for (var i = 0; i < arr.length; i++) if (arr[i] <= v) r++;
+      return r / arr.length * 100;
+    }
+    document.getElementById("basisStat").innerHTML =
+      '<span class="sk">当月基差</span>' +
+      '<span class="sv ' + cls(rawNow) + '">' + fmt(rawNow, 2) + '%</span>' +
+      '<span class="sd">年化 <b class="' + cls(annNow) + '">' + fmt(annNow, 1) + '%</b>' +
+      '（分位 ' + fmt(pctile(anns, annNow), 0) + '%）</span>' +
+      '<span class="sd muted">· 用量 ' + (b.ann_symbol[last] || "-") + '，剩 ' + (b.dte[last] ?? "-") + ' 天</span>';
+
+    function baseOption(title, data, color, minZero, yRange) {
+      return {
+        animationDuration: 400,
+        grid: { left: 8, right: 16, top: 26, bottom: 4, containLabel: true },
+        title: {
+          text: title, left: 0, top: 0,
+          textStyle: { color: c.muted, fontSize: 11.5, fontWeight: 500 }
+        },
+        tooltip: {
+          trigger: "axis",
+          backgroundColor: "rgba(15,21,31,.94)", borderColor: "rgba(255,255,255,.12)",
+          textStyle: { color: "#e9edf5", fontSize: 12 },
+          formatter: function (ps) {
+            var idx = ps[0].dataIndex, v = ps[0].value;
+            var out = '<div style="font-weight:600;margin-bottom:5px">' + ps[0].axisValue + "</div>" +
+              '<div><span style="color:#8590a3">' + title + '</span> <b style="color:' + color + '">' +
+              (v === null ? "—" : fmt(v, 2) + "%") + "</b></div>";
+            out += '<div style="color:#8590a3;font-size:11.5px;margin-top:3px">当月 ' +
+              (b.raw_symbol[idx] || "-") + '　年化用 ' + (b.ann_symbol[idx] || "-") +
+              "（剩 " + (b.dte[idx] ?? "-") + " 天）</div>";
+            return out;
+          }
+        },
+        xAxis: {
+          type: "category", data: b.dates, boundaryGap: false,
+          axisLine: { lineStyle: { color: c.line } }, axisTick: { show: false },
+          axisLabel: {
+            color: c.faint, fontSize: 11, hideOverlap: true,
+            formatter: function (v) { return v.slice(2); }
+          }
+        },
+        dataZoom: [{ type: "inside", start: 0, end: 100 }],
+        yAxis: {
+          type: "value",
+          scale: !yRange,
+          min: yRange ? yRange[0] : null,
+          max: yRange ? yRange[1] : null,
+          axisLabel: { color: c.faint, fontSize: 11, formatter: function (v) { return v + "%"; } },
+          splitLine: { lineStyle: { color: c.grid, type: "dashed" } }
+        },
+        series: [{
+          type: "line", data: data, symbol: "none",
+          lineStyle: { width: 1.4, color: color },
+          areaStyle: {
+            color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
+              { offset: 0, color: color.replace("rgb", "rgba").replace(")", ",.16)") },
+              { offset: 1, color: "rgba(0,0,0,0)" }
+            ])
+          },
+          markLine: minZero ? {
+            silent: true, symbol: "none", animation: false,
+            data: [{ yAxis: 0, lineStyle: { color: c.line, width: 1 } }]
+          } : undefined
+        }]
+      };
+    }
+
+    var chRaw = state.charts.basisRaw || echarts.init(document.getElementById("chartBasisRaw"));
+    state.charts.basisRaw = chRaw;
+    restoreChart(chRaw); chRaw.clear();
+    chRaw.setOption(baseOption("当月基差率（未处理，交割日记 0）", b.raw, "#38bdf8", true), true);
+
+    var chAnn = state.charts.basisAnn || echarts.init(document.getElementById("chartBasisAnn"));
+    state.charts.basisAnn = chAnn;
+    restoreChart(chAnn); chAnn.clear();
+    chAnn.setOption(baseOption("年化贴水率（剩余 ≤ 7 天换次月；纵轴截断在 ±60%，避免临交割尖刺压扁整体）", b.ann, "#f2b03d", true, [-60, 60]), true);
+
+    // 上下两图缩放联动
+    if (!state.basisLinked) {
+      state.basisLinked = true;
+      var sync = function (src, dst) {
+        return function () {
+          if (state.basisSyncing) return;
+          var dz = (src.getOption().dataZoom || [{}])[0] || {};
+          state.basisSyncing = true;
+          try { dst.setOption({ dataZoom: [{ start: dz.start, end: dz.end }] }, false, true); }
+          finally { state.basisSyncing = false; }
         };
-      })
-    }, true);
+      };
+      chRaw.on("datazoom", sync(chRaw, chAnn));
+      chAnn.on("datazoom", sync(chAnn, chRaw));
+    }
   }
 
   /* ---------- 渲染：表格 ---------- */
@@ -1140,18 +1209,14 @@ footer{text-align:center; color:var(--faint); font-size:11.5px; margin-top:26px}
 
   function renderAll() {
     renderHeader(); renderBanners(); renderKpis();
-    renderRecover(); renderFlowChart(); renderChips(); renderEtfChart(); renderFutChart();
+    renderRecover(); renderFlowChart(); renderChips(); renderEtfChart(); renderBasisChart();
     renderValuation(); renderTable(); renderBaseline(); applyRange(); linkCharts();
   }
 
   function allCharts() {
-    return [state.charts.rec, state.charts.flow, state.charts.etf, state.charts.fut].filter(Boolean);
+    return [state.charts.rec, state.charts.flow, state.charts.etf].filter(Boolean);
   }
-  function chartDates(chart) {
-    return chart === state.charts.fut
-      ? (((state.data.futures || {}).dates) || [])
-      : state.data.dates;
-  }
+
 
   // 把当前时间范围同步到三张图，并更新提示文案
   function applyRange() {
@@ -1165,7 +1230,7 @@ footer{text-align:center; color:var(--faint); font-size:11.5px; margin-top:26px}
 
     allCharts().forEach(function (ch) {
       var n = (ch.getOption().dataZoom || []).length || 1;
-      var p = rangePercent(chartDates(ch));
+      var p = rangePercent(state.data.dates);
       var arr = [];
       for (var i = 0; i < n; i++) arr.push({ start: p, end: 100 });
       ch.setOption({ dataZoom: arr });
@@ -1206,18 +1271,17 @@ footer{text-align:center; color:var(--faint); font-size:11.5px; margin-top:26px}
       if (!state.data) return;
       var win = syncZoomFrom(chart);
       if (!win) return;
-      var isFut = chart === state.charts.fut;
-      var dates = isFut ? ((state.data.futures || {}).dates || []) : state.data.dates;
+      var dates = state.data.dates;
       var n = dates.length;
       if (!n) return;
       var i0 = Math.max(0, Math.round(win.p0 / 100 * (n - 1)));
       var i1 = Math.min(n - 1, Math.round(win.p1 / 100 * (n - 1)));
       var hintEl = document.getElementById("rangeHint");
-      if (hintEl && !isFut) {
+      if (hintEl) {
         hintEl.textContent = (i0 === 0 && i1 === n - 1 ? "全部 " : "") + (i1 - i0 + 1) +
           " 个交易日（" + dates[i0] + " ~ " + dates[i1] + "）· 图表可滚轮缩放";
       }
-      if (isFut) return;   // 按钮高亮跟着主口径走
+
       var matched = win.p0 < 0.2 ? 0 : null;
       RANGE_PRESETS.forEach(function (d) {
         if (matched === null && Math.abs(rangeIndex(dates, d) / (n - 1) * 100 - win.p0) < 0.5) matched = d;
