@@ -964,6 +964,7 @@ footer{text-align:center; color:var(--faint); font-size:11.5px; margin-top:26px}
     document.getElementById("basisStat").innerHTML =
       '<span class="sk">当月基差</span>' +
       '<span class="sv ' + cls(rawNow) + '">' + fmt(rawNow, 2) + '%</span>' +
+      '<span class="su" style="color:var(--muted)">' + signed(num(b.raw_points[last]), 1) + ' 点</span>' +
       '<span class="sd">年化 <b class="' + cls(annNow) + '">' + fmt(annNow, 1) + '%</b>' +
       '（分位 ' + fmt(pctile(anns, annNow), 0) + '%）</span>' +
       '<span class="sd muted">· 用量 ' + (b.ann_symbol[last] || "-") + '，剩 ' + (b.dte[last] ?? "-") + ' 天</span>';
@@ -982,9 +983,12 @@ footer{text-align:center; color:var(--faint); font-size:11.5px; margin-top:26px}
           textStyle: { color: "#e9edf5", fontSize: 12 },
           formatter: function (ps) {
             var idx = ps[0].dataIndex, v = ps[0].value;
+            var pts = (b.raw_points || [])[idx];
             var out = '<div style="font-weight:600;margin-bottom:5px">' + ps[0].axisValue + "</div>" +
               '<div><span style="color:#8590a3">' + title + '</span> <b style="color:' + color + '">' +
-              (v === null ? "—" : fmt(v, 2) + "%") + "</b></div>";
+              (v === null ? "—" : fmt(v, 2) + "%") + "</b>" +
+              (num(pts) === null ? "" : '<span style="color:#8590a3;margin-left:6px">' + signed(pts, 1) + " 点</span>") +
+              "</div>";
             out += '<div style="color:#8590a3;font-size:11.5px;margin-top:3px">当月 ' +
               (b.raw_symbol[idx] || "-") + '　年化用 ' + (b.ann_symbol[idx] || "-") +
               "（剩 " + (b.dte[idx] ?? "-") + " 天）</div>";

@@ -375,7 +375,7 @@ def fetch_basis(index_map, existing=None, months_back=40):
             dte = (expiry - date.fromisoformat(day)).days
             if dte < 0 or dte > 75:
                 continue          # 保留当月 + 次月：0~32 天是当月，32~62 天是次月
-            raw.setdefault(day, []).append((dte, (close - spot) / spot * 100.0, sym))
+            raw.setdefault(day, []).append((dte, (close - spot) / spot * 100.0, sym, close - spot))
         time.sleep(0.05)
 
     if not raw:
@@ -386,7 +386,8 @@ def fetch_basis(index_map, existing=None, months_back=40):
     if existing and existing.get("dates"):
         for i, day in enumerate(existing["dates"]):
             try:
-                merged[day] = (existing["raw"][i], existing["raw_symbol"][i],
+                pts = (existing.get("raw_points") or [None] * len(existing["dates"]))[i]
+                merged[day] = (existing["raw"][i], pts, existing["raw_symbol"][i],
                                existing["ann"][i], existing["ann_symbol"][i], existing["dte"][i])
             except (KeyError, IndexError):
                 continue
@@ -399,6 +400,7 @@ def fetch_basis(index_map, existing=None, months_back=40):
         ann_val = round(pick[1] * 365.0 / pick[0], 2) if pick[0] > 0 else None
         merged[day] = (
             0.0 if front[0] == 0 else round(front[1], 4),   # 交割日按交割规则必然收敛到 0
+            0.0 if front[0] == 0 else round(front[3], 2),   # 基差点数（IM − 指数）
             front[2],
             ann_val,
             pick[2],
@@ -408,14 +410,15 @@ def fetch_basis(index_map, existing=None, months_back=40):
 
     dates = sorted(merged)
     log(f"  · IM 贴水 {len(dates)} 个交易日  {dates[0]} ~ {dates[-1]}  （本次更新 {updated} 天）"
-        f"  当日 {merged[dates[-1]][3]}（剩余 {merged[dates[-1]][4]} 天）年化 {merged[dates[-1]][2]}%")
+        f"  当日 {merged[dates[-1]][4]}（剩余 {merged[dates[-1]][5]} 天）年化 {merged[dates[-1]][3]}%")
     return {
         "dates": dates,
         "raw": [merged[d][0] for d in dates],
-        "raw_symbol": [merged[d][1] for d in dates],
-        "ann": [merged[d][2] for d in dates],
-        "ann_symbol": [merged[d][3] for d in dates],
-        "dte": [merged[d][4] for d in dates],
+        "raw_points": [merged[d][1] for d in dates],
+        "raw_symbol": [merged[d][2] for d in dates],
+        "ann": [merged[d][3] for d in dates],
+        "ann_symbol": [merged[d][4] for d in dates],
+        "dte": [merged[d][5] for d in dates],
     }
 
 
