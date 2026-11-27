@@ -502,11 +502,12 @@ footer{text-align:center; color:var(--faint); font-size:11.5px; margin-top:26px}
           for (var i = 0; i < arr.length; i++) if (arr[i] <= ann) r++;
           pct = r / arr.length * 100;
         }
+        var rawPts = num((b.raw_points || [])[b.raw.length - 1]);
         return {
-          k: "IM 年化贴水", v: fmt(ann, 1), unit: "%",
-          c: cls(ann),
+          k: "IM 年化贴水", v: fmt(ann === null ? null : Math.abs(ann), 1), unit: "%",
+          c: "",
           d: "当月基差 " + fmt(num(b.raw[b.raw.length - 1]), 2) + "%" +
-             (pct === null ? "" : " · 分位 " + fmt(pct, 0) + "%")
+             (rawPts === null ? "" : "（" + signed(rawPts, 1) + " 点）")
         };
       })()
     ];
@@ -965,7 +966,7 @@ footer{text-align:center; color:var(--faint); font-size:11.5px; margin-top:26px}
       '<span class="sk">当月基差</span>' +
       '<span class="sv ' + cls(rawNow) + '">' + fmt(rawNow, 2) + '%</span>' +
       '<span class="su" style="color:var(--muted)">' + signed(num(b.raw_points[last]), 1) + ' 点</span>' +
-      '<span class="sd">年化 <b class="' + cls(annNow) + '">' + fmt(annNow, 1) + '%</b>' +
+      '<span class="sd">年化<b>' + (annNow === null ? "—" : (annNow < 0 ? "贴水 " + fmt(-annNow, 1) : "升水 " + fmt(annNow, 1)) + '%') + '</b>' +
       '（分位 ' + fmt(pctile(anns, annNow), 0) + '%）</span>' +
       '<span class="sd muted">· 用量 ' + (b.ann_symbol[last] || "-") + '，剩 ' + (b.dte[last] ?? "-") + ' 天</span>';
 
@@ -986,7 +987,9 @@ footer{text-align:center; color:var(--faint); font-size:11.5px; margin-top:26px}
             var pts = (b.raw_points || [])[idx];
             var out = '<div style="font-weight:600;margin-bottom:5px">' + ps[0].axisValue + "</div>" +
               '<div><span style="color:#8590a3">' + title + '</span> <b style="color:' + color + '">' +
-              (v === null ? "—" : fmt(v, 2) + "%") + "</b>" +
+              (v === null ? "—"
+                : (v < 0 ? "升水 " + fmt(-v, 2) : (v > 0 ? "贴水 " + fmt(v, 2) : "0"))
+                  + "%") + "</b>" +
               (num(pts) === null ? "" : '<span style="color:#8590a3;margin-left:6px">' + signed(pts, 1) + " 点</span>") +
               "</div>";
             out += '<div style="color:#8590a3;font-size:11.5px;margin-top:3px">当月 ' +
@@ -1037,7 +1040,9 @@ footer{text-align:center; color:var(--faint); font-size:11.5px; margin-top:26px}
     var chAnn = state.charts.basisAnn || echarts.init(document.getElementById("chartBasisAnn"));
     state.charts.basisAnn = chAnn;
     restoreChart(chAnn); chAnn.clear();
-    chAnn.setOption(baseOption("年化贴水率（剩余 ≤ 7 天换次月；纵轴 ±60%）", b.ann, "#f2b03d", true, [-60, 60], false), true);
+    var annDisp = (b.ann || []).map(function (x) { return num(x) === null ? null : -x; });
+    chAnn.setOption(baseOption("年化贴水幅度（正数=贴水，负数=升水；剩余 ≤ 7 天换次月，纵轴 ±60%）",
+                               annDisp, "#f2b03d", true, [-60, 60], false), true);
 
     // 上下两图缩放联动
     if (!state.basisLinked) {
