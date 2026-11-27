@@ -341,6 +341,47 @@ def fetch_im_contract(symbol: str):
     return out
 
 
+def sina_index_close(symbol="sh000852"):
+    """当日指数收盘价。仅当行情源已收盘（时间 >= 15:00）才返回，避免把盘中价当收盘。"""
+    try:
+        txt = http_get(f"https://hq.sinajs.cn/list={symbol}", referer="https://finance.sina.com.cn/", encoding="gbk", timeout=20, retries=2)
+        f = txt.split('"')[1].split(",")
+        day, tm = norm_date(f[30]), f[31]
+        close = parse_num(f[3])
+        if day and close and tm >= "15:00":
+            return day, close
+    except Exception:  # noqa: BLE001
+        pass
+    return None, None
+
+
+def sina_futures_close(symbol):
+    """合约当日收盘（行情源已收盘才返回）。用于合约日 K 尚未更新时的当日补位。"""
+    try:
+        txt = http_get(f"https://hq.sinajs.cn/list=nf_{symbol}",
+                       referer="https://finance.sina.com.cn/", encoding="gbk", timeout=20, retries=2)
+        f = txt.split('"')[1].split(",")
+        price = parse_num(f[3])
+        day, tm = norm_date(f[36][:10]) if len(f) > 36 else None, (f[37] if len(f) > 37 else "")
+        if price and day and tm >= "15:00":
+            return day, price
+    except Exception:  # noqa: BLE001
+        pass
+    return None, None
+
+
+def front_months(today: date):
+    """返回 (当月, 下月) 的 (年, 月)。交割日（第三个周五）之后算下月。"""
+    y, m = today.year, today.month
+    exp = _third_friday(y, m)
+    if exp and today > exp:
+        m += 1
+        if m > 12:
+            y, m = y + 1, 1
+    ny, nm = (y + 1, 1) if m == 12 else (y, m + 1)
+    return (y, m), (ny, nm)
+
+
 def fetch_basis(index_map, existing=None, months_back=40, overrides=None):
     """overrides: {日期: {"points": 基差点数, "note": "..."}} —— 用来人工修正涨跌停等失真日。"""
     """返回两条曲线：
@@ -378,6 +419,26 @@ def fetch_basis(index_map, existing=None, months_back=40, overrides=None):
                 continue          # 保留当月 + 次月：0~32 天是当月，32~62 天是次月
             raw.setdefault(day, []).append((dte, (close - spot) / spot * 100.0, sym, close - spot))
         time.sleep(0.05)
+
+    # 当日补位：合约日 K 更新滞后时，用实时快照拼出今天的当月/下月
+    today = datetime.now(TZ_CN).date()
+    today_s = today.isoformat()
+    if today_s in index_map and today_s not in raw:
+        spot = index_map[today_s]
+        added = []
+        for i, (yy, mm) in enumerate(front_months(today)):
+            sym = _im_symbol(yy, mm)
+            exp = _third_friday(yy, mm)
+            if exp is None:
+                continue
+            dte = (exp - today).days
+            day_q, price = sina_futures_close(sym)
+            if day_q != today_s or price is None or not (0 <= dte <= 75):
+                continue
+            raw.setdefault(today_s, []).append((dte, (price - spot) / spot * 100.0, sym, price - spot))
+            added.append(f"{sym}(剩{dte}天)")
+        if added:
+            log(f"  · 当日合约补位 {today_s}：{'、'.join(added)}")
 
     if not raw:
         return existing
@@ -978,6 +1039,11 @@ def main():
     basis = None
     if valuation and valuation.get("dates"):
         index_map = {d: c for d, c in zip(valuation["dates"], valuation["close"])}
+        # 中证指数官网当日数据常常滞后一天，用行情源的当日收盘补位，保证贴水序列当天就能更新
+        d_now, c_now = sina_index_close()
+        if d_now and c_now and d_now not in index_map:
+            index_map[d_now] = c_now
+            log(f"  · 指数当日收盘补位 {d_now} {c_now:.2f}")
         basis = fetch_basis(index_map, (existing or {}).get("basis"), overrides=cfg.get("basis_overrides"))
 
     log("[3/5] 交易所份额")
