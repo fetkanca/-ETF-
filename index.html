@@ -1050,7 +1050,7 @@ footer{text-align:center; color:var(--faint); font-size:11.5px; margin-top:26px}
     restoreChart(chAnn); chAnn.clear();
     var annDisp = (b.ann || []).map(function (x) { return num(x) === null ? null : -x; });
     chAnn.setOption(baseOption("年化贴水幅度（0 在上，贴水越深越往下；上方为升水；剩余 ≤ 7 天换次月）",
-                               annDisp, "#f2b03d", true, [-20, 50], false), true);
+                               annDisp, "#f2b03d", true, [-30, 60], false), true);
 
     // 上下两图缩放联动
     if (!state.basisLinked) {
