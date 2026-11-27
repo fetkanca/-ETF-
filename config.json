@@ -17,6 +17,10 @@
     }
   },
 
+  "basis_overrides": {
+    "_comment": "人工修正涨跌停等基差失真日：日期 → {points: 基差点数}。抓数时自动套用，重跑不会丢。"
+  },
+
   "valuation": {
     "_comment": "指数估值面板的数据源。code 用中证指数公司官网的指数代码，start_year 是首次回补的起始年份。",
     "code": "000852",

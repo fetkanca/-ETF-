@@ -341,7 +341,8 @@ def fetch_im_contract(symbol: str):
     return out
 
 
-def fetch_basis(index_map, existing=None, months_back=40):
+def fetch_basis(index_map, existing=None, months_back=40, overrides=None):
+    """overrides: {日期: {"points": 基差点数, "note": "..."}} —— 用来人工修正涨跌停等失真日。"""
     """返回两条曲线：
     raw   —— 当月合约基差率(%)，不加工；交割日那天强制记 0（按交割规则必然收敛）
     ann   —— 剩余天数 ≤ ROLL_DTE 就换次月后的年化贴水率(%)
@@ -382,13 +383,18 @@ def fetch_basis(index_map, existing=None, months_back=40):
         return existing
 
     # 与已有数据合并（增量刷新只覆盖最近几个月，老数据保留）
+    # orig = 未经人工修正的原始点数，用来保证"撤销覆盖后能还原"
     merged = {}
+    orig = {}
     if existing and existing.get("dates"):
         for i, day in enumerate(existing["dates"]):
             try:
                 pts = (existing.get("raw_points") or [None] * len(existing["dates"]))[i]
+                base = (existing.get("orig_points") or existing.get("raw_points")
+                        or [None] * len(existing["dates"]))[i]
                 merged[day] = (existing["raw"][i], pts, existing["raw_symbol"][i],
                                existing["ann"][i], existing["ann_symbol"][i], existing["dte"][i])
+                orig[day] = base if base is not None else pts
             except (KeyError, IndexError):
                 continue
 
@@ -398,15 +404,38 @@ def fetch_basis(index_map, existing=None, months_back=40):
         front = cands[0]                              # 当月
         pick = next((c for c in cands if c[0] > ROLL_DTE), cands[-1])
         ann_val = round(pick[1] * 365.0 / pick[0], 2) if pick[0] > 0 else None
+        pts = 0.0 if front[0] == 0 else round(front[3], 2)
         merged[day] = (
             0.0 if front[0] == 0 else round(front[1], 4),   # 交割日按交割规则必然收敛到 0
-            0.0 if front[0] == 0 else round(front[3], 2),   # 基差点数（IM − 指数）
+            pts,                                            # 基差点数（IM − 指数）
             front[2],
             ann_val,
             pick[2],
             pick[0],
         )
+        orig[day] = pts
         updated += 1
+
+    # 人工修正（涨跌停等）：基于原始点数落覆盖，撤掉覆盖即自动还原
+    fixed = []
+    for day, ov in (overrides or {}).items():
+        if day not in merged or not isinstance(ov, dict):
+            continue
+        rate, _, sym, _, ann_sym, dte = merged[day]
+        base_pts = orig.get(day)
+        pts = parse_num(ov.get("points"))
+        if pts is None:
+            pts = base_pts
+        spot = index_map.get(day)
+        if pts is None or not spot:
+            continue
+        rate = round(pts / spot * 100.0, 4)
+        ann_val = round(rate * 365.0 / dte, 2) if dte and dte > 0 else None
+        merged[day] = (rate, round(pts, 2), sym, ann_val, ann_sym, dte)
+        if base_pts is not None and abs(pts - base_pts) > 1e-9:
+            fixed.append(f"{day}({base_pts:+.0f}→{pts:+.0f}点)")
+    if fixed:
+        log(f"  · 人工修正 {len(fixed)} 天：{', '.join(fixed)}")
 
     dates = sorted(merged)
     log(f"  · IM 贴水 {len(dates)} 个交易日  {dates[0]} ~ {dates[-1]}  （本次更新 {updated} 天）"
@@ -415,6 +444,7 @@ def fetch_basis(index_map, existing=None, months_back=40):
         "dates": dates,
         "raw": [merged[d][0] for d in dates],
         "raw_points": [merged[d][1] for d in dates],
+        "orig_points": [orig.get(d) for d in dates],
         "raw_symbol": [merged[d][2] for d in dates],
         "ann": [merged[d][3] for d in dates],
         "ann_symbol": [merged[d][4] for d in dates],
@@ -942,7 +972,7 @@ def main():
     basis = None
     if valuation and valuation.get("dates"):
         index_map = {d: c for d, c in zip(valuation["dates"], valuation["close"])}
-        basis = fetch_basis(index_map, (existing or {}).get("basis"))
+        basis = fetch_basis(index_map, (existing or {}).get("basis"), overrides=cfg.get("basis_overrides"))
 
     log("[3/5] 交易所份额")
     sse = {}
