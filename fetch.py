@@ -437,6 +437,11 @@ def fetch_basis(index_map, existing=None, months_back=40, overrides=None):
     if fixed:
         log(f"  · 人工修正 {len(fixed)} 天：{', '.join(fixed)}")
 
+    notes = {}
+    for day, ov in (overrides or {}).items():
+        if isinstance(ov, dict) and (ov.get("note") or "").strip() and day in merged:
+            notes[day] = str(ov["note"]).strip()
+
     dates = sorted(merged)
     log(f"  · IM 贴水 {len(dates)} 个交易日  {dates[0]} ~ {dates[-1]}  （本次更新 {updated} 天）"
         f"  当日 {merged[dates[-1]][4]}（剩余 {merged[dates[-1]][5]} 天）年化 {merged[dates[-1]][3]}%")
@@ -447,6 +452,7 @@ def fetch_basis(index_map, existing=None, months_back=40, overrides=None):
         "orig_points": [orig.get(d) for d in dates],
         "raw_symbol": [merged[d][2] for d in dates],
         "ann": [merged[d][3] for d in dates],
+        "overrides": notes,
         "ann_symbol": [merged[d][4] for d in dates],
         "dte": [merged[d][5] for d in dates],
     }

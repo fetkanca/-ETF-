@@ -995,6 +995,11 @@ footer{text-align:center; color:var(--faint); font-size:11.5px; margin-top:26px}
             out += '<div style="color:#8590a3;font-size:11.5px;margin-top:3px">当月 ' +
               (b.raw_symbol[idx] || "-") + '　年化用 ' + (b.ann_symbol[idx] || "-") +
               "（剩 " + (b.dte[idx] ?? "-") + " 天）</div>";
+            var ovNote = (b.overrides || {})[ps[0].axisValue];
+            if (ovNote) {
+              out += '<div style="margin-top:4px;padding-top:4px;border-top:1px dashed rgba(255,255,255,.12);' +
+                'color:#e0a94a;font-size:11.5px;max-width:240px;white-space:normal">✦ ' + ovNote + "（按封板时刻修正）</div>";
+            }
             return out;
           }
         },
