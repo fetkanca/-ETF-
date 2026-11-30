@@ -504,6 +504,21 @@ def fetch_basis(index_map, existing=None, months_back=40, overrides=None):
             notes[day] = str(ov["note"]).strip()
 
     dates = sorted(merged)
+
+    # 位置分位：指数收盘在「过去 250 个交易日区间」中的百分位（0=年内最低，100=最高）
+    # 用来区分「山顶贴水」和「谷底贴水」
+    ordered = sorted(index_map.items())
+    ovals = [c for _, c in ordered]
+    oidx = {k: i for i, (k, _) in enumerate(ordered)}
+    pos_pct = []
+    for d_ in dates:
+        i = oidx.get(d_)
+        if i is None:
+            pos_pct.append(None)
+            continue
+        w = ovals[max(0, i - 250): i + 1]
+        pos_pct.append(round(sum(1 for x in w if x <= ovals[i]) / len(w) * 100, 1))
+
     log(f"  · IM 贴水 {len(dates)} 个交易日  {dates[0]} ~ {dates[-1]}  （本次更新 {updated} 天）"
         f"  当日 {merged[dates[-1]][4]}（剩余 {merged[dates[-1]][5]} 天）年化 {merged[dates[-1]][3]}%")
     return {
@@ -513,6 +528,7 @@ def fetch_basis(index_map, existing=None, months_back=40, overrides=None):
         "orig_points": [orig.get(d) for d in dates],
         "raw_symbol": [merged[d][2] for d in dates],
         "ann": [merged[d][3] for d in dates],
+        "pos_pct": pos_pct,
         "overrides": notes,
         "ann_symbol": [merged[d][4] for d in dates],
         "dte": [merged[d][5] for d in dates],
