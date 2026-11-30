@@ -242,9 +242,9 @@ footer{text-align:center; color:var(--faint); font-size:11.5px; margin-top:26px}
     <div class="range" id="rangeBtns">
       <button type="button" data-d="90">3 月</button>
       <button type="button" data-d="180">6 月</button>
-      <button type="button" data-d="365">1 年</button>
+      <button type="button" data-d="365" class="on">1 年</button>
       <button type="button" data-d="730">2 年</button>
-      <button type="button" data-d="0" class="on">全部</button>
+      <button type="button" data-d="0">全部</button>
     </div>
     <span class="thint" id="rangeHint"></span>
   </div>
@@ -337,7 +337,7 @@ footer{text-align:center; color:var(--faint); font-size:11.5px; margin-top:26px}
 (function () {
   "use strict";
 
-  var state = { data: null, etf: null, sortKey: "shares", sortDir: -1, q: "", charts: {}, rangeDays: 0 };
+  var state = { data: null, etf: null, sortKey: "shares", sortDir: -1, q: "", charts: {}, rangeDays: 365 };
   var COL = { up: "#f2555a", down: "#1fbf83", accent: "#5b9dff", accent2: "#38bdf8" };
   var PRODUCT_COLORS = { IH: "#5b9dff", IF: "#f2b03d", IC: "#a78bfa", IM: "#f472b6" };
 
