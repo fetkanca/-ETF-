@@ -996,7 +996,7 @@ def main():
         log(f"[修复] 发现 {len(gap_dates)} 个有缺口的日子：{gap_dates[0]} ~ {gap_dates[-1]}")
 
     if args.repair:
-        beg = (datetime.strptime(min(gap_dates), "%Y-%m-%d") - timedelta(days=60)).isoformat()
+        beg = (datetime.strptime(min(gap_dates), "%Y-%m-%d") - timedelta(days=60)).date().isoformat()
         end = max(gap_dates)
     elif args.start:
         beg = args.start
