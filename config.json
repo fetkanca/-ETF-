@@ -109,20 +109,20 @@
       "gjd_note": "汇金资管计划参与"
     },
     {
-      "code": "512100",
-      "name": "中证1000ETF",
-      "full": "南方中证1000ETF",
-      "exch": "SH",
-      "index": "中证1000",
-      "gjd_note": "汇金重仓"
-    },
-    {
       "code": "159922",
       "name": "中证500ETF嘉实",
       "full": "嘉实中证500ETF",
       "exch": "SZ",
       "index": "中证500",
       "gjd_note": "汇金持有"
+    },
+    {
+      "code": "512100",
+      "name": "中证1000ETF",
+      "full": "南方中证1000ETF",
+      "exch": "SH",
+      "index": "中证1000",
+      "gjd_note": "汇金重仓"
     },
     {
       "code": "159845",
